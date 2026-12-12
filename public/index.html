@@ -1,0 +1,356 @@
+﻿<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>AutoShoe Logistics — Simulación Cinemática Ejes Y/A y X</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    body { font-family: 'Segoe UI', sans-serif; background: #0f172a; color: #f1f5f9; margin: 0; padding: 20px; }
+    .container { max-width: 1020px; margin: auto; }
+    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #1e293b; padding-bottom: 14px; flex-wrap: wrap; gap: 12px; }
+    h1 { color: #38bdf8; margin: 0; font-size: 22px; }
+    .badge { padding: 8px 16px; border-radius: 6px; font-weight: bold; background: #1e293b; color: #4ade80; }
+    .btn { padding: 9px 15px; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; }
+    .btn-extract { background: #0284c7; color: white; margin-top: 8px; }
+    .btn-store { background: #16a34a; color: white; margin-top: 8px; }
+    .btn-estop { background: #dc2626; color: white; font-size: 14px; }
+    .btn-reset { background: #334155; color: #f8fafc; font-size: 14px; }
+
+    .log-box { background: #020617; border: 1px solid #1e293b; padding: 12px 16px; border-radius: 8px; margin-top: 14px; font-family: monospace; color: #38bdf8; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+    .fase-tag { color: #facc15; font-weight: bold; }
+
+    /* Contenedor de Simulación Cinemática + Telemetría */
+    .sim-layout { display: grid; grid-template-columns: 2.3fr 1fr; gap: 16px; margin-top: 16px; }
+    @media (max-width: 820px) { .sim-layout { grid-template-columns: 1fr; } }
+
+    .gantry-card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 14px; }
+    .gantry-title { display: flex; justify-content: space-between; font-size: 13px; color: #94a3b8; margin-bottom: 10px; }
+
+    /* Escenario Mecánico del Pórtico */
+    .gantry-stage {
+      position: relative;
+      height: 290px;
+      background: #020617;
+      border: 2px solid #334155;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    /* Rieles verticales izquierdo (Motor Y) y derecho (Motor A) */
+    .rail-y-left, .rail-y-right {
+      position: absolute;
+      top: 28px;
+      bottom: 24px;
+      width: 10px;
+      background: repeating-linear-gradient(0deg, #475569, #475569 6px, #1e293b 6px, #1e293b 12px);
+      border: 1px solid #64748b;
+    }
+    .rail-y-left { left: 26px; }
+    .rail-y-right { right: 26px; }
+
+    /* Motores NEMA 17 superiores Y y A */
+    .motor-top {
+      position: absolute;
+      top: 4px;
+      padding: 2px 7px;
+      font-size: 10px;
+      font-weight: bold;
+      border-radius: 4px;
+      background: #334155;
+      color: #cbd5e1;
+      border: 1px solid #64748b;
+      z-index: 5;
+    }
+    .motor-top.active { background: #0284c7; color: #fff; border-color: #38bdf8; box-shadow: 0 0 10px #38bdf8; }
+    .motor-y { left: 10px; }
+    .motor-a { right: 10px; }
+
+    /* Estantería de fondo dentro del pórtico */
+    .rack-slots {
+      position: absolute;
+      top: 38px;
+      left: 130px;
+      right: 54px;
+      height: 175px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      grid-template-rows: repeat(2, 1fr);
+      gap: 10px;
+    }
+    .slot-box {
+      border: 1px dashed #334155;
+      border-radius: 6px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      color: #64748b;
+      background: rgba(15, 23, 42, 0.6);
+    }
+    .slot-box.has-box { border-color: #0ea5e9; color: #bae6fd; background: rgba(14, 165, 233, 0.08); }
+
+    /* Zona HOME inferior izquierda */
+    .home-zone {
+      position: absolute;
+      bottom: 8px;
+      left: 44px;
+      font-size: 11px;
+      font-family: monospace;
+      color: #4ade80;
+      background: rgba(22, 163, 74, 0.15);
+      border: 1px solid #16a34a;
+      padding: 2px 8px;
+      border-radius: 4px;
+    }
+
+    /* PUENTE HORIZONTAL MÓVIL (Se mueve en EJE Y) */
+    .bridge-y {
+      position: absolute;
+      left: 22px;
+      right: 22px;
+      height: 16px;
+      background: linear-gradient(90deg, #38bdf8, #0284c7, #38bdf8);
+      border: 1px solid #7dd3fc;
+      border-radius: 4px;
+      top: 235px; /* Posición inicial HOME (abajo) */
+      transition: top 0.95s cubic-bezier(0.4, 0, 0.2, 1);
+      z-index: 4;
+      box-shadow: 0 2px 10px rgba(56, 189, 248, 0.35);
+    }
+    .bridge-y.estop { background: #ef4444; border-color: #fca5a5; }
+
+    /* CARRO HORIZONTAL MÓVIL SOBRE EL PUENTE (Se mueve en EJE X) */
+    .carriage-x {
+      position: absolute;
+      top: -15px;
+      left: 24px; /* Posición inicial X = 0 */
+      width: 66px;
+      height: 44px;
+      background: #0f172a;
+      border: 2px solid #facc15;
+      border-radius: 6px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: bold;
+      color: #fef08a;
+      transition: left 0.95s cubic-bezier(0.4, 0, 0.2, 1), transform 0.35s ease;
+      box-shadow: 0 0 12px rgba(250, 204, 21, 0.4);
+    }
+    .carriage-x.pinza-activa {
+      transform: scale(1.16);
+      border-color: #4ade80;
+      box-shadow: 0 0 16px rgba(74, 222, 128, 0.75);
+    }
+    .caja-carga {
+      background: #f59e0b;
+      color: #000;
+      padding: 1px 5px;
+      border-radius: 3px;
+      font-size: 9px;
+      margin-top: 2px;
+    }
+
+    /* Panel de Telemetría en Tiempo Real */
+    .telemetry-card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 14px; display: flex; flex-direction: column; justify-content: space-between; }
+    .tele-item { background: #020617; border: 1px solid #334155; padding: 10px; border-radius: 8px; margin-bottom: 8px; }
+    .tele-label { font-size: 11px; color: #94a3b8; text-transform: uppercase; }
+    .tele-val { font-size: 18px; font-weight: bold; font-family: monospace; color: #38bdf8; margin-top: 2px; }
+
+    /* Tarjetas inferiores de control */
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 16px; }
+    .celda { background: #1e293b; border: 2px solid #334155; border-radius: 10px; padding: 14px; text-align: center; transition: 0.2s; }
+    .celda.ocupada { border-color: #0ea5e9; }
+    .celda.activa { border-color: #facc15; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>AutoShoe Logistics — Simulación Cinemática (Ejes Y/A y X)</h1>
+        <small>Pórtico Cartesiano Automatizado (Node.js + Express + Socket.io + SQLite3)</small>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <span class="badge" id="badge-estado">EN ESPERA</span>
+        <button class="btn btn-reset" onclick="rearmarSistema()">Rearmar</button>
+        <button class="btn btn-estop" onclick="activarEmergencia()">E-STOP</button>
+      </div>
+    </header>
+
+    <div class="log-box">
+      <span id="consola">&gt; Sistema inicializado en HOME (X=0 mm, Y=0 mm).</span>
+      <span class="fase-tag" id="fase-actual">FASE: REPOSO / LISTO</span>
+    </div>
+
+    <div class="sim-layout">
+      <!-- Visualización del Pórtico Cartesiano -->
+      <div class="gantry-card">
+        <div class="gantry-title">
+          <span><b>Vista Frontal del Pórtico (Elevación Vertical Y/A + Carro Horizontal X)</b></span>
+          <span>2 Motores Y/A + 1 Motor X</span>
+        </div>
+        <div class="gantry-stage">
+          <div class="motor-top motor-y" id="ind-mot-y">MOTOR Y (STEP 3)</div>
+          <div class="motor-top motor-a" id="ind-mot-a">MOTOR A (CLON Y)</div>
+          <div class="rail-y-left"></div>
+          <div class="rail-y-right"></div>
+
+          <!-- Celdas de almacenamiento en la estructura -->
+          <div class="rack-slots" id="rack-slots"></div>
+
+          <div class="home-zone">HOME (X=0, Y=0)</div>
+
+          <!-- Puente Vertical Y + Carro Horizontal X -->
+          <div class="bridge-y" id="bridge-y">
+            <div class="carriage-x" id="carriage-x">
+              <span>CARRO X</span>
+              <span class="caja-carga" id="caja-carga" style="display:none;">CAJA</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Telemetría de Posición y Pasos -->
+      <div class="telemetry-card">
+        <div>
+          <div style="font-size:13px; font-weight:bold; color:#cbd5e1; margin-bottom:10px;">Telemetría de Actuadores</div>
+          <div class="tele-item">
+            <div class="tele-label">Altura Vertical (Eje Y / A)</div>
+            <div class="tele-val" id="tel-y">0 mm (0 pasos)</div>
+          </div>
+          <div class="tele-item">
+            <div class="tele-label">Posición Horizontal (Eje X)</div>
+            <div class="tele-val" id="tel-x">0 mm (0 pasos)</div>
+          </div>
+          <div class="tele-item">
+            <div class="tele-label">Celda Objetivo</div>
+            <div class="tele-val" id="tel-celda" style="color:#facc15;">HOME (0,0)</div>
+          </div>
+        </div>
+        <div style="font-size:11px; color:#64748b;">
+          * El puente azul representa la viga elevada por los motores Y y A; el carro amarillo muestra el avance en X.
+        </div>
+      </div>
+    </div>
+
+    <!-- Matriz de control de celdas -->
+    <div class="grid" id="matriz-almacen"></div>
+  </div>
+
+  <script>
+    const socket = io();
+    const matriz = document.getElementById('matriz-almacen');
+    const rackSlots = document.getElementById('rack-slots');
+    const consola = document.getElementById('consola');
+    const badge = document.getElementById('badge-estado');
+    const faseEl = document.getElementById('fase-actual');
+
+    const bridgeY = document.getElementById('bridge-y');
+    const carriageX = document.getElementById('carriage-x');
+    const cajaCarga = document.getElementById('caja-carga');
+    const motY = document.getElementById('ind-mot-y');
+    const motA = document.getElementById('ind-mot-a');
+
+    // Alturas en px del puente dentro del escenario (Fila A arriba, Fila B medio, HOME abajo)
+    const TOP_FILAS = { 0: '68px', 1: '156px', 2: '235px' };
+    // Posiciones horizontales en % del carro X sobre el puente (-1 = columna izquierda HOME, 0..2 = columnas A/B)
+    const LEFT_COLS = { '-1': '24px', '0': '23%', '1': '52%', '2': '80%' };
+
+    function actualizarCinematica(robot, estop) {
+      if (estop) {
+        bridgeY.classList.add('estop');
+        motY.classList.remove('active');
+        motA.classList.remove('active');
+        return;
+      }
+      bridgeY.classList.remove('estop');
+      if (!robot) return;
+
+      // Movimiento vertical Eje Y/A
+      bridgeY.style.top = TOP_FILAS[robot.fila] || '235px';
+      // Movimiento horizontal Eje X
+      carriageX.style.left = LEFT_COLS[String(robot.col)] || '24px';
+
+      // Indicador visual de motores Y/A girando
+      if (robot.movY) {
+        motY.classList.add('active');
+        motA.classList.add('active');
+      } else {
+        motY.classList.remove('active');
+        motA.classList.remove('active');
+      }
+
+      // Efector/Pinza y caja transportada
+      if (robot.pinza) carriageX.classList.add('pinza-activa');
+      else carriageX.classList.remove('pinza-activa');
+
+      cajaCarga.style.display = robot.cargando ? 'inline-block' : 'none';
+
+      // Actualizar telemetría numérica
+      document.getElementById('tel-y').innerText = `${robot.y_mm} mm (${robot.pasosY} pasos)`;
+      document.getElementById('tel-x').innerText = `${robot.x_mm} mm (${robot.pasosX} pasos)`;
+    }
+
+    socket.on('actualizar_inventario', (celdas) => {
+      matriz.innerHTML = '';
+      rackSlots.innerHTML = '';
+
+      celdas.forEach(c => {
+        const esOcupada = c.estado === 'OCUPADA';
+        // Actualizar esquema visual dentro del pórtico
+        rackSlots.innerHTML += `
+          <div class="slot-box ${esOcupada ? 'has-box' : ''}">
+            <b>${c.celda}</b>
+            <span>${esOcupada ? '📦 ' + c.modelo : 'Vacío'}</span>
+          </div>
+        `;
+
+        // Actualizar tarjetas de control inferiores
+        matriz.innerHTML += `
+          <div class="celda ${esOcupada ? 'ocupada' : ''}" id="celda-${c.celda}">
+            <h3 style="margin:4px 0;">Celda ${c.celda}</h3>
+            <p style="margin:4px 0;">${c.modelo} ${c.talla ? '(Talla ' + c.talla + ')' : ''}</p>
+            <small>Estado: <b>${c.estado}</b></small><br>
+            ${esOcupada
+              ? `<button class="btn btn-extract" onclick="enviarOrden('${c.celda}', 'EXTRAER')">Extraer Caja</button>`
+              : `<button class="btn btn-store" onclick="enviarOrden('${c.celda}', 'ALMACENAR')">Almacenar Caja</button>`
+            }
+          </div>
+        `;
+      });
+    });
+
+    socket.on('estado_sistema', (data) => {
+      badge.innerText = data.estado;
+      const esEmergencia = data.estado === 'EMERGENCIA';
+      badge.style.color = esEmergencia ? '#f87171' : '#4ade80';
+      consola.innerText = `> ${data.mensaje}`;
+      if (data.fase) faseEl.innerText = `FASE: ${data.fase}`;
+      if (data.celda) document.getElementById('tel-celda').innerText = data.celda;
+
+      actualizarCinematica(data.robot, esEmergencia);
+
+      if (data.estado === 'EN ESPERA') {
+        document.querySelectorAll('.celda.activa').forEach(el => el.classList.remove('activa'));
+      }
+    });
+
+    function enviarOrden(celda, accion) {
+      document.getElementById(`celda-${celda}`)?.classList.add('activa');
+      socket.emit('orden_transelevador', { celda, accion });
+    }
+
+    function activarEmergencia() {
+      socket.emit('emergencia');
+    }
+
+    function rearmarSistema() {
+      socket.emit('rearmar');
+    }
+  </script>
+</body>
+</html>
